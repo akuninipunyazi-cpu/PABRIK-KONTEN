@@ -1,0 +1,18 @@
+.env
+.venv/
+venv/
+# Temporary Microsoft Office lock files created while workbooks are open.
+~$*
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.log
+coverage.xml
+htmlcov/
+dist/
+build/
+*.egg-info/
+.idea/
+.vscode/

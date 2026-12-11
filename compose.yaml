@@ -1,0 +1,250 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-pabrik_konten}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-pabrik_konten}
+    ports:
+      - "${POSTGRES_HOST_PORT:-5433}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "${REDIS_HOST_PORT:-6380}:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  minio:
+    image: quay.io/minio/minio:latest
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-pabrikminio}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-local-only-minio-password}
+    ports:
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
+    volumes:
+      - minio_data:/data
+    restart: unless-stopped
+
+  video-renderer:
+    build: ./video-renderer
+    environment:
+      VIDEO_RENDERER_TOKEN: ${VIDEO_RENDERER_TOKEN:-local-only-renderer-token}
+      PORT: 8080
+    expose:
+      - "8080"
+    restart: unless-stopped
+
+  migrate:
+    build: .
+    command: sh -c "alembic upgrade head && python -m app.db.setup_checkpoints"
+    environment:
+      DATABASE_URL: ${DATABASE_URL_DOCKER:?Set DATABASE_URL_DOCKER in .env}
+      WEBHOOK_SECRET: ${WEBHOOK_SECRET:-}
+      REDIS_URL: redis://redis:6379/0
+      ENVIRONMENT: ${ENVIRONMENT:-local}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    build: .
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000
+    environment:
+      DATABASE_URL: ${DATABASE_URL_DOCKER:?Set DATABASE_URL_DOCKER in .env}
+      WEBHOOK_SECRET: ${WEBHOOK_SECRET:-}
+      GOOGLE_SHEETS_SPREADSHEET_ID: ${GOOGLE_SHEETS_SPREADSHEET_ID:-}
+      DEFAULT_BRAND_ID: ${DEFAULT_BRAND_ID:-default}
+      CONTENT_INTELLIGENCE_MODE: ${CONTENT_INTELLIGENCE_MODE:-disabled}
+      CONTENT_INTELLIGENCE_PROVIDER: ${CONTENT_INTELLIGENCE_PROVIDER:-openai}
+      CONTENT_INTELLIGENCE_FALLBACK_PROVIDER: ${CONTENT_INTELLIGENCE_FALLBACK_PROVIDER:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_MODEL: ${OPENAI_MODEL:-}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
+      OPENAI_SEARCH_CONTEXT_SIZE: ${OPENAI_SEARCH_CONTEXT_SIZE:-medium}
+      OPENAI_MAX_SEARCH_RESULTS: ${OPENAI_MAX_SEARCH_RESULTS:-8}
+      OPENAI_MAX_OUTPUT_TOKENS: ${OPENAI_MAX_OUTPUT_TOKENS:-5000}
+      OPENAI_TIMEOUT_SECONDS: ${OPENAI_TIMEOUT_SECONDS:-120}
+      OPENAI_INPUT_COST_PER_MILLION_USD: ${OPENAI_INPUT_COST_PER_MILLION_USD:-}
+      OPENAI_OUTPUT_COST_PER_MILLION_USD: ${OPENAI_OUTPUT_COST_PER_MILLION_USD:-}
+      PRODUCTION_MODE: ${PRODUCTION_MODE:-disabled}
+      DISTRIBUTION_MODE: ${DISTRIBUTION_MODE:-disabled}
+      TIKTOK_CLIENT_KEY: ${TIKTOK_CLIENT_KEY:-}
+      TIKTOK_CLIENT_SECRET: ${TIKTOK_CLIENT_SECRET:-}
+      TIKTOK_REDIRECT_URI: ${TIKTOK_REDIRECT_URI:-}
+      TIKTOK_TOKEN_ENCRYPTION_KEY: ${TIKTOK_TOKEN_ENCRYPTION_KEY:-}
+      ANALYTICS_MODE: ${ANALYTICS_MODE:-disabled}
+      ANALYTICS_SNAPSHOT_STAGES: ${ANALYTICS_SNAPSHOT_STAGES:-1h,24h,3d,7d}
+      ANALYTICS_RETRY_MAX_ATTEMPTS: ${ANALYTICS_RETRY_MAX_ATTEMPTS:-5}
+      ANALYTICS_RETRY_BASE_SECONDS: ${ANALYTICS_RETRY_BASE_SECONDS:-60}
+      ANALYTICS_REQUEST_TIMEOUT_SECONDS: ${ANALYTICS_REQUEST_TIMEOUT_SECONDS:-30}
+      LEARNING_MODE: ${LEARNING_MODE:-disabled}
+      LEARNING_MIN_SAMPLES_PER_PLATFORM: ${LEARNING_MIN_SAMPLES_PER_PLATFORM:-100}
+      LEARNING_MIN_GROUP_SIZE: ${LEARNING_MIN_GROUP_SIZE:-3}
+      LEARNING_MIN_MODEL_IMPROVEMENT_PCT: ${LEARNING_MIN_MODEL_IMPROVEMENT_PCT:-0.10}
+      LEARNING_LOOKBACK_DAYS: ${LEARNING_LOOKBACK_DAYS:-365}
+      LEARNING_SCHEDULE_POLL_SECONDS: ${LEARNING_SCHEDULE_POLL_SECONDS:-300}
+      LEARNING_RETRY_MAX_ATTEMPTS: ${LEARNING_RETRY_MAX_ATTEMPTS:-3}
+      LEARNING_RETRY_BASE_SECONDS: ${LEARNING_RETRY_BASE_SECONDS:-60}
+      LEARNING_REVIEWER_EMAILS: ${LEARNING_REVIEWER_EMAILS:-}
+      TIKTOK_CLIENT_AUDITED: ${TIKTOK_CLIENT_AUDITED:-false}
+      TIKTOK_STATUS_POLL_SECONDS: ${TIKTOK_STATUS_POLL_SECONDS:-60}
+      ELEVENLABS_API_KEY: ${ELEVENLABS_API_KEY:-}
+      ELEVENLABS_VOICE_ID: ${ELEVENLABS_VOICE_ID:-}
+      ELEVENLABS_MODEL_ID: ${ELEVENLABS_MODEL_ID:-eleven_multilingual_v2}
+      ELEVENLABS_TIMEOUT_SECONDS: ${ELEVENLABS_TIMEOUT_SECONDS:-180}
+      MINIO_ENDPOINT: http://minio:9000
+      MINIO_PUBLIC_ENDPOINT: ${MINIO_PUBLIC_ENDPOINT:-http://localhost:9000}
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:-pabrikminio}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:-local-only-minio-password}
+      MINIO_BUCKET: ${MINIO_BUCKET:-pabrik-konten}
+      MINIO_REGION: ${MINIO_REGION:-us-east-1}
+      VIDEO_RENDERER_URL: http://video-renderer:8080
+      VIDEO_RENDERER_TOKEN: ${VIDEO_RENDERER_TOKEN:-local-only-renderer-token}
+      VIDEO_PREVIEW_TTL_SECONDS: ${VIDEO_PREVIEW_TTL_SECONDS:-604800}
+      REDIS_URL: redis://redis:6379/0
+      ENVIRONMENT: ${ENVIRONMENT:-local}
+    ports:
+      - "127.0.0.1:8000:8000"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=4)"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_started
+      video-renderer:
+        condition: service_started
+    restart: unless-stopped
+
+  worker:
+    build: .
+    command: celery -A app.workers.celery_app:celery_app worker --loglevel=INFO --concurrency=2
+    environment:
+      DATABASE_URL: ${DATABASE_URL_DOCKER:?Set DATABASE_URL_DOCKER in .env}
+      WEBHOOK_SECRET: ${WEBHOOK_SECRET:-}
+      REDIS_URL: redis://redis:6379/0
+      WORKFLOW_LEASE_SECONDS: ${WORKFLOW_LEASE_SECONDS:-3600}
+      CELERY_VISIBILITY_TIMEOUT_SECONDS: ${CELERY_VISIBILITY_TIMEOUT_SECONDS:-4200}
+      DEFAULT_BRAND_ID: ${DEFAULT_BRAND_ID:-default}
+      CONTENT_INTELLIGENCE_MODE: ${CONTENT_INTELLIGENCE_MODE:-disabled}
+      CONTENT_INTELLIGENCE_PROVIDER: ${CONTENT_INTELLIGENCE_PROVIDER:-openai}
+      CONTENT_INTELLIGENCE_FALLBACK_PROVIDER: ${CONTENT_INTELLIGENCE_FALLBACK_PROVIDER:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_MODEL: ${OPENAI_MODEL:-}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
+      OPENAI_SEARCH_CONTEXT_SIZE: ${OPENAI_SEARCH_CONTEXT_SIZE:-medium}
+      OPENAI_MAX_SEARCH_RESULTS: ${OPENAI_MAX_SEARCH_RESULTS:-8}
+      OPENAI_MAX_OUTPUT_TOKENS: ${OPENAI_MAX_OUTPUT_TOKENS:-5000}
+      OPENAI_TIMEOUT_SECONDS: ${OPENAI_TIMEOUT_SECONDS:-120}
+      OPENAI_INPUT_COST_PER_MILLION_USD: ${OPENAI_INPUT_COST_PER_MILLION_USD:-}
+      OPENAI_OUTPUT_COST_PER_MILLION_USD: ${OPENAI_OUTPUT_COST_PER_MILLION_USD:-}
+      PRODUCTION_MODE: ${PRODUCTION_MODE:-disabled}
+      DISTRIBUTION_MODE: ${DISTRIBUTION_MODE:-disabled}
+      TIKTOK_CLIENT_KEY: ${TIKTOK_CLIENT_KEY:-}
+      TIKTOK_CLIENT_SECRET: ${TIKTOK_CLIENT_SECRET:-}
+      TIKTOK_REDIRECT_URI: ${TIKTOK_REDIRECT_URI:-}
+      TIKTOK_TOKEN_ENCRYPTION_KEY: ${TIKTOK_TOKEN_ENCRYPTION_KEY:-}
+      ANALYTICS_MODE: ${ANALYTICS_MODE:-disabled}
+      ANALYTICS_SNAPSHOT_STAGES: ${ANALYTICS_SNAPSHOT_STAGES:-1h,24h,3d,7d}
+      ANALYTICS_RETRY_MAX_ATTEMPTS: ${ANALYTICS_RETRY_MAX_ATTEMPTS:-5}
+      ANALYTICS_RETRY_BASE_SECONDS: ${ANALYTICS_RETRY_BASE_SECONDS:-60}
+      ANALYTICS_REQUEST_TIMEOUT_SECONDS: ${ANALYTICS_REQUEST_TIMEOUT_SECONDS:-30}
+      LEARNING_MODE: ${LEARNING_MODE:-disabled}
+      LEARNING_MIN_SAMPLES_PER_PLATFORM: ${LEARNING_MIN_SAMPLES_PER_PLATFORM:-100}
+      LEARNING_MIN_GROUP_SIZE: ${LEARNING_MIN_GROUP_SIZE:-3}
+      LEARNING_MIN_MODEL_IMPROVEMENT_PCT: ${LEARNING_MIN_MODEL_IMPROVEMENT_PCT:-0.10}
+      LEARNING_LOOKBACK_DAYS: ${LEARNING_LOOKBACK_DAYS:-365}
+      LEARNING_SCHEDULE_POLL_SECONDS: ${LEARNING_SCHEDULE_POLL_SECONDS:-300}
+      LEARNING_RETRY_MAX_ATTEMPTS: ${LEARNING_RETRY_MAX_ATTEMPTS:-3}
+      LEARNING_RETRY_BASE_SECONDS: ${LEARNING_RETRY_BASE_SECONDS:-60}
+      META_GRAPH_API_VERSION: ${META_GRAPH_API_VERSION:-v27.0}
+      META_APP_ID: ${META_APP_ID:-}
+      META_APP_SECRET: ${META_APP_SECRET:-}
+      YOUTUBE_CLIENT_ID: ${YOUTUBE_CLIENT_ID:-}
+      YOUTUBE_CLIENT_SECRET: ${YOUTUBE_CLIENT_SECRET:-}
+      TIKTOK_CLIENT_AUDITED: ${TIKTOK_CLIENT_AUDITED:-false}
+      TIKTOK_STATUS_POLL_SECONDS: ${TIKTOK_STATUS_POLL_SECONDS:-60}
+      ELEVENLABS_API_KEY: ${ELEVENLABS_API_KEY:-}
+      ELEVENLABS_VOICE_ID: ${ELEVENLABS_VOICE_ID:-}
+      ELEVENLABS_MODEL_ID: ${ELEVENLABS_MODEL_ID:-eleven_multilingual_v2}
+      ELEVENLABS_TIMEOUT_SECONDS: ${ELEVENLABS_TIMEOUT_SECONDS:-180}
+      MINIO_ENDPOINT: http://minio:9000
+      MINIO_PUBLIC_ENDPOINT: ${MINIO_PUBLIC_ENDPOINT:-http://localhost:9000}
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:-pabrikminio}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:-local-only-minio-password}
+      MINIO_BUCKET: ${MINIO_BUCKET:-pabrik-konten}
+      MINIO_REGION: ${MINIO_REGION:-us-east-1}
+      VIDEO_RENDERER_URL: http://video-renderer:8080
+      VIDEO_RENDERER_TOKEN: ${VIDEO_RENDERER_TOKEN:-local-only-renderer-token}
+      VIDEO_PREVIEW_TTL_SECONDS: ${VIDEO_PREVIEW_TTL_SECONDS:-604800}
+      ENVIRONMENT: ${ENVIRONMENT:-local}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_started
+      video-renderer:
+        condition: service_started
+    restart: unless-stopped
+
+  outbox-relay:
+    build: .
+    command: python -m app.workers.outbox_relay
+    environment:
+      DATABASE_URL: ${DATABASE_URL_DOCKER:?Set DATABASE_URL_DOCKER in .env}
+      WEBHOOK_SECRET: ${WEBHOOK_SECRET:-}
+      REDIS_URL: redis://redis:6379/0
+      OUTBOX_POLL_INTERVAL_SECONDS: 1
+      ANALYTICS_MODE: ${ANALYTICS_MODE:-disabled}
+      ANALYTICS_SNAPSHOT_STAGES: ${ANALYTICS_SNAPSHOT_STAGES:-1h,24h,3d,7d}
+      ANALYTICS_SYNC_BATCH_SIZE: ${ANALYTICS_SYNC_BATCH_SIZE:-1000}
+      ANALYTICS_SCHEDULE_POLL_SECONDS: ${ANALYTICS_SCHEDULE_POLL_SECONDS:-30}
+      LEARNING_MODE: ${LEARNING_MODE:-disabled}
+      LEARNING_MIN_SAMPLES_PER_PLATFORM: ${LEARNING_MIN_SAMPLES_PER_PLATFORM:-100}
+      LEARNING_MIN_GROUP_SIZE: ${LEARNING_MIN_GROUP_SIZE:-3}
+      LEARNING_MIN_MODEL_IMPROVEMENT_PCT: ${LEARNING_MIN_MODEL_IMPROVEMENT_PCT:-0.10}
+      LEARNING_LOOKBACK_DAYS: ${LEARNING_LOOKBACK_DAYS:-365}
+      LEARNING_SCHEDULE_POLL_SECONDS: ${LEARNING_SCHEDULE_POLL_SECONDS:-300}
+      LEARNING_RETRY_MAX_ATTEMPTS: ${LEARNING_RETRY_MAX_ATTEMPTS:-3}
+      LEARNING_RETRY_BASE_SECONDS: ${LEARNING_RETRY_BASE_SECONDS:-60}
+      ENVIRONMENT: ${ENVIRONMENT:-local}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  redis_data:
+  minio_data:
